@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.1.2-beta.20 - 2027-01-01
+
+Changes since `v0.1.2-beta.19`.
+
+### Fixes
+
+- Sign the Mac app so macOS opens it
+
+### Other
+
+- Move pnpm to 12.30.1 and pin it with mise
+
 ## 0.1.2-beta.19 - 2026-12-24
 
 Changes since `v0.1.2-beta.18`.
