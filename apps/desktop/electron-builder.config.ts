@@ -1,4 +1,7 @@
-import type { Configuration } from "electron-builder";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+
+import type { AfterPackContext, Configuration } from "electron-builder";
 
 function isPublishRequested(argv: string[]): boolean {
   const publishFlagIndex = argv.findIndex(
@@ -47,9 +50,30 @@ function getGitHubPublishConfig(
   return undefined;
 }
 
+/** Stops the build before packaging or upload if the Mac signature is broken. */
+function verifyMacSignature({
+  appOutDir,
+  electronPlatformName,
+  packager,
+}: AfterPackContext): void {
+  if (electronPlatformName !== "darwin") {
+    return;
+  }
+
+  const appPath = path.join(
+    appOutDir,
+    `${packager.appInfo.productFilename}.app`
+  );
+  execFileSync("codesign", ["--verify", "--deep", "--strict", appPath], {
+    stdio: "inherit",
+  });
+}
+
 const publish = getGitHubPublishConfig(process.argv);
 
 const config: Configuration = {
+  // Runs even when electron-builder skips signing the Mac app.
+  afterSign: verifyMacSignature,
   appId: "com.zucchini.habittracker",
   asarUnpack: [
     "node_modules/macos-notification-state/build/Release/*.node",
@@ -69,6 +93,8 @@ const config: Configuration = {
   icon: "build/icon.png",
   mac: {
     icon: "build/icon.icns",
+    // Ad-hoc sign: macOS reports a downloaded app with no signature as damaged.
+    identity: "-",
     target: ["dmg", "zip"],
   },
   productName: "Zucchini",
