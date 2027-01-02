@@ -131,6 +131,13 @@ function buildHabitHeatmapRows(
   dailyStatuses: HabitPeriodStatusSnapshot[],
   weekDates: string[]
 ): WeeklyReviewHabitHeatmapRow[] {
+  const statusByHabitDate = new Map(
+    dailyStatuses.map((status) => [
+      `${status.habitId}:${status.periodEnd}`,
+      status,
+    ])
+  );
+
   return buildHabitMetrics(dailyStatuses)
     .toSorted(
       (left, right) =>
@@ -144,10 +151,7 @@ function buildHabitHeatmapRows(
       cells: weekDates.map((date) => ({
         date,
         status: getCellStatus(
-          dailyStatuses.find(
-            ({ habitId, periodEnd }) =>
-              habitId === metric.habitId && periodEnd === date
-          )
+          statusByHabitDate.get(`${metric.habitId}:${date}`)
         ),
         weekdayLabel: formatDateKey(date, "shortWeekday", "en-US"),
       })),
@@ -169,11 +173,18 @@ export function buildWeeklyReview({
   const summaries = dailySummaries
     .filter(({ date }) => isInWeek(date))
     .toSorted((left, right) => left.date.localeCompare(right.date));
+  const summaryByDate = new Map(
+    summaries.map((summary) => [summary.date, summary])
+  );
   const statuses = habitStatuses
     .filter(({ periodEnd }) => isInWeek(periodEnd))
     .toSorted((left, right) => left.periodEnd.localeCompare(right.periodEnd));
   const dailyStatuses = statuses.filter(
     ({ frequency }) => frequency === "daily"
+  );
+  const dailyStatusesByDate = Map.groupBy(
+    dailyStatuses,
+    ({ periodEnd }) => periodEnd
   );
   const habitMetrics = buildHabitMetrics(statuses).toSorted(
     (left, right) =>
@@ -186,8 +197,8 @@ export function buildWeeklyReview({
     dailyCadence: weekDates.map((date) =>
       buildDayPoint(
         date,
-        summaries.find((summary) => summary.date === date),
-        dailyStatuses.filter(({ periodEnd }) => periodEnd === date)
+        summaryByDate.get(date),
+        dailyStatusesByDate.get(date) ?? []
       )
     ),
     endingStreak: summaries.at(-1)?.streakCountAfterDay ?? null,
@@ -223,17 +234,26 @@ export function buildWeeklyReviewOverview(
   const statusesByWeek = Map.groupBy(records.habitStatuses, ({ periodEnd }) =>
     startOfIsoWeek(periodEnd)
   );
+  const summariesByWeek = Map.groupBy(records.dailySummaries, ({ date }) =>
+    startOfIsoWeek(date)
+  );
+  const focusSessionsByWeek = Map.groupBy(
+    records.focusSessions,
+    ({ completedDate }) => startOfIsoWeek(completedDate)
+  );
   const weekStarts = [
-    ...new Set([
-      ...statusesByWeek.keys(),
-      ...records.dailySummaries.map(({ date }) => startOfIsoWeek(date)),
-    ]),
+    ...new Set([...statusesByWeek.keys(), ...summariesByWeek.keys()]),
   ]
     .toSorted()
     .toReversed();
-  const recentReviews = weekStarts
-    .slice(0, TREND_WEEK_COUNT)
-    .map((weekStart) => buildWeeklyReview({ ...records, weekStart }));
+  const recentReviews = weekStarts.slice(0, TREND_WEEK_COUNT).map((weekStart) =>
+    buildWeeklyReview({
+      dailySummaries: summariesByWeek.get(weekStart) ?? [],
+      focusSessions: focusSessionsByWeek.get(weekStart) ?? [],
+      habitStatuses: statusesByWeek.get(weekStart) ?? [],
+      weekStart,
+    })
+  );
 
   return {
     availableWeeks: weekStarts.map((weekStart) => {

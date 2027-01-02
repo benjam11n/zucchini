@@ -32,7 +32,7 @@ export function ContributionGraph({
             cell={cell}
             isSelected={cell.date === selectedDate}
             key={cell.date}
-            onSelect={() => onSelectDate(cell.date)}
+            onSelect={onSelectDate}
           />
         ))}
       </div>

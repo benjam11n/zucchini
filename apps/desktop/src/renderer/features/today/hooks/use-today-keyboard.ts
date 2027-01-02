@@ -1,5 +1,6 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import { create } from "zustand";
 
 import type { KeyboardRowProps } from "@/renderer/shared/components/ui/habit-list-item";
 
@@ -14,6 +15,11 @@ export interface TodayKeyboardRow {
 const NEVER_FOCUS_FROM =
   "input, textarea, select, [contenteditable='true'], [role='dialog']";
 
+/** Kept outside React component state so hovering rows never re-renders Today. */
+export const useTodayKeyboardHintStore = create<{
+  kind: TodayKeyboardRow["kind"] | null;
+}>()(() => ({ kind: null }));
+
 function focusRow(rowId: string): void {
   document
     .querySelector<HTMLElement>(`[data-keyboard-row="${rowId}"]`)
@@ -23,13 +29,20 @@ function focusRow(rowId: string): void {
 /** Arrow keys and N move between the rows, which must be in screen order. */
 export function useTodayKeyboard(rows: TodayKeyboardRow[]) {
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
-  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
-  const [hoveredRowId, setHoveredRowId] = useState<string | null>(null);
+  const focusedKindRef = useRef<TodayKeyboardRow["kind"] | null>(null);
+  const hoveredKindRef = useRef<TodayKeyboardRow["kind"] | null>(null);
+  const rowById = new Map(rows.map((row) => [row.id, row]));
   const activeIndex = Math.max(
     0,
     rows.findIndex(({ id }) => id === activeRowId)
   );
-  const hintRowId = hoveredRowId ?? focusedRowId;
+
+  const syncHintKind = () => {
+    const nextKind = hoveredKindRef.current ?? focusedKindRef.current;
+    if (useTodayKeyboardHintStore.getState().kind !== nextKind) {
+      useTodayKeyboardHintStore.setState({ kind: nextKind });
+    }
+  };
 
   const moveFocus = (offset: -1 | 1, mustBeIncomplete = false) => {
     for (let step = 1; step <= rows.length; step += 1) {
@@ -67,7 +80,10 @@ export function useTodayKeyboard(rows: TodayKeyboardRow[]) {
     const listener = (event: globalThis.KeyboardEvent) =>
       handleWindowKeyDown(event);
     window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+    return () => {
+      window.removeEventListener("keydown", listener);
+      useTodayKeyboardHintStore.setState({ kind: null });
+    };
   }, []);
 
   const handleRowKeyDown = (event: KeyboardEvent, row: TodayKeyboardRow) => {
@@ -92,26 +108,33 @@ export function useTodayKeyboard(rows: TodayKeyboardRow[]) {
   };
 
   const getRowProps = (rowId: string): KeyboardRowProps | undefined => {
-    const row = rows.find(({ id }) => id === rowId);
+    const row = rowById.get(rowId);
 
     return (
       row && {
         "data-keyboard-row": rowId,
-        onBlur: () => setFocusedRowId(null),
+        onBlur: () => {
+          focusedKindRef.current = null;
+          syncHintKind();
+        },
         onFocus: () => {
           setActiveRowId(rowId);
-          setFocusedRowId(rowId);
+          focusedKindRef.current = row.kind;
+          syncHintKind();
         },
         onKeyDown: (event) => handleRowKeyDown(event, row),
-        onMouseEnter: () => setHoveredRowId(rowId),
-        onMouseLeave: () => setHoveredRowId(null),
+        onMouseEnter: () => {
+          hoveredKindRef.current = row.kind;
+          syncHintKind();
+        },
+        onMouseLeave: () => {
+          hoveredKindRef.current = null;
+          syncHintKind();
+        },
         tabIndex: rows[activeIndex] === row ? 0 : -1,
       }
     );
   };
 
-  return {
-    getRowProps,
-    hintKind: rows.find(({ id }) => id === hintRowId)?.kind ?? null,
-  };
+  return { getRowProps };
 }

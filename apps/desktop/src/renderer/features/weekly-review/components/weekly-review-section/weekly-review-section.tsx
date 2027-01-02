@@ -20,7 +20,9 @@ import {
 import { Spinner } from "@/renderer/shared/components/ui/spinner";
 
 export function WeeklyReviewSection() {
-  const { error, overview, review } = useWeeklyReviewStore();
+  const error = useWeeklyReviewStore((store) => store.error);
+  const overview = useWeeklyReviewStore((store) => store.overview);
+  const review = useWeeklyReviewStore((store) => store.review);
 
   useEffect(() => {
     void loadWeeklyReviewOverview();

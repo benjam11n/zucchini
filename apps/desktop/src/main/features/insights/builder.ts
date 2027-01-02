@@ -103,12 +103,6 @@ function getRateTrend(
     .map(toRate);
 }
 
-function getFocusMinutes(sessions: FocusSession[]): number {
-  return toFocusMinutes(
-    sessions.reduce((seconds, session) => seconds + session.durationSeconds, 0)
-  );
-}
-
 function formatFocusMinutes(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const remainingMinutes = minutes % 60;
@@ -147,6 +141,9 @@ function buildWeeklyCompletion(
   statuses: HabitPeriodStatusSnapshot[],
   { end, start }: DateRange
 ): InsightsWeeklyCompletion[] {
+  const statusesByWeek = Map.groupBy(statuses, ({ periodEnd }) =>
+    startOfIsoWeek(periodEnd)
+  );
   const weeks: InsightsWeeklyCompletion[] = [];
 
   for (
@@ -160,11 +157,7 @@ function buildWeeklyCompletion(
     let missed = 0;
     let partial = 0;
 
-    for (const status of statuses) {
-      if (!isWithin(status.periodEnd, { end: weekEnd, start: weekStart })) {
-        continue;
-      }
-
+    for (const status of statusesByWeek.get(weekStart) ?? []) {
       const count = getCompletedCount(status);
       missed += status.targetCount - count;
       if (count === status.targetCount) {
@@ -210,14 +203,20 @@ function buildWeekdayRhythm(
       continue;
     }
 
-    const { hour, weekday } = Object.fromEntries(
-      formatDateParts(
-        new Date(status.completedAt),
-        "weekdayHour24",
-        "en-US",
-        timezone
-      ).map(({ type, value }) => [type, value])
-    );
+    let hour = "";
+    let weekday = "";
+    for (const part of formatDateParts(
+      new Date(status.completedAt),
+      "weekdayHour24",
+      "en-US",
+      timezone
+    )) {
+      if (part.type === "hour") {
+        hour = part.value;
+      } else if (part.type === "weekday") {
+        weekday = part.value;
+      }
+    }
     const cell = `${weekday} ${getTimeOfDay(Number(hour))}`;
     counts.set(cell, (counts.get(cell) ?? 0) + 1);
   }
@@ -340,6 +339,156 @@ function buildSmartInsights(
   return insights;
 }
 
+function findBucketIndex(buckets: readonly DateRange[], date: string): number {
+  return buckets.findIndex((bucket) => isWithin(date, bucket));
+}
+
+function addToBucket(
+  values: number[],
+  buckets: readonly DateRange[],
+  date: string,
+  delta: number
+): void {
+  const index = findBucketIndex(buckets, date);
+  if (index !== -1) {
+    values[index] = (values[index] ?? 0) + delta;
+  }
+}
+
+function summarizeHabitStatuses(
+  habitStatuses: readonly HabitPeriodStatusSnapshot[],
+  current: DateRange,
+  previous: DateRange,
+  buckets: readonly DateRange[]
+) {
+  const currentStatuses: HabitPeriodStatusSnapshot[] = [];
+  const previousStatuses: HabitPeriodStatusSnapshot[] = [];
+  const completedTrend = buckets.map(() => 0);
+  const totalTrend = buckets.map(() => 0);
+
+  for (const status of habitStatuses) {
+    if (isWithin(status.periodEnd, current)) {
+      currentStatuses.push(status);
+      addToBucket(
+        completedTrend,
+        buckets,
+        status.periodEnd,
+        getCompletedCount(status)
+      );
+      addToBucket(totalTrend, buckets, status.periodEnd, status.targetCount);
+    } else if (isWithin(status.periodEnd, previous)) {
+      previousStatuses.push(status);
+    }
+  }
+
+  return {
+    completedTrend,
+    currentStatuses,
+    currentTotals: getTotals(currentStatuses),
+    previousTotals: getTotals(previousStatuses),
+    totalTrend,
+  };
+}
+
+function summarizeDailyOutcomes(
+  dailySummaries: readonly DailySummary[],
+  current: DateRange,
+  previous: DateRange,
+  buckets: readonly DateRange[]
+) {
+  let currentPerfectDays = 0;
+  let previousPerfectDays = 0;
+  let currentSavedStreaks = 0;
+  let previousSavedStreaks = 0;
+  let hasCurrentSummary = false;
+  const perfectDaysTrend = buckets.map(() => 0);
+  const savedStreaksTrend = buckets.map(() => 0);
+
+  for (const summary of dailySummaries) {
+    if (isWithin(summary.date, current)) {
+      hasCurrentSummary = true;
+      if (summary.allCompleted) {
+        currentPerfectDays += 1;
+        addToBucket(perfectDaysTrend, buckets, summary.date, 1);
+      }
+      if (summary.freezeUsed) {
+        currentSavedStreaks += 1;
+        addToBucket(savedStreaksTrend, buckets, summary.date, 1);
+      }
+    } else if (isWithin(summary.date, previous)) {
+      if (summary.allCompleted) {
+        previousPerfectDays += 1;
+      }
+      if (summary.freezeUsed) {
+        previousSavedStreaks += 1;
+      }
+    }
+  }
+
+  return {
+    currentPerfectDays,
+    currentSavedStreaks,
+    hasCurrentSummary,
+    perfectDaysTrend,
+    previousPerfectDays,
+    previousSavedStreaks,
+    savedStreaksTrend,
+  };
+}
+
+function summarizeFocusSessions(
+  focusSessions: readonly FocusSession[],
+  current: DateRange,
+  previous: DateRange,
+  buckets: readonly DateRange[]
+) {
+  let currentFocusSeconds = 0;
+  let previousFocusSeconds = 0;
+  let hasCurrentFocus = false;
+  const focusSecondsTrend = buckets.map(() => 0);
+
+  for (const session of focusSessions) {
+    if (isWithin(session.completedDate, current)) {
+      hasCurrentFocus = true;
+      currentFocusSeconds += session.durationSeconds;
+      addToBucket(
+        focusSecondsTrend,
+        buckets,
+        session.completedDate,
+        session.durationSeconds
+      );
+    } else if (isWithin(session.completedDate, previous)) {
+      previousFocusSeconds += session.durationSeconds;
+    }
+  }
+
+  return {
+    currentFocusMinutes: toFocusMinutes(currentFocusSeconds),
+    focusMinutesTrend: focusSecondsTrend.map(toFocusMinutes),
+    hasCurrentFocus,
+    previousFocusMinutes: toFocusMinutes(previousFocusSeconds),
+  };
+}
+
+function buildSummaryMetric(
+  label: string,
+  value: number,
+  previousValue: number,
+  trend: number[],
+  format = (metricValue: number) => metricValue.toLocaleString()
+): InsightsSummaryMetric {
+  const delta = value - previousValue;
+  return {
+    deltaLabel:
+      delta === 0
+        ? "No change vs previous period"
+        : `${delta > 0 ? "+" : ""}${delta.toLocaleString()} vs previous period`,
+    label,
+    trend,
+    value: format(value),
+  };
+}
+
 export function buildInsightsDashboard({
   dailySummaries,
   focusSessions,
@@ -367,54 +516,49 @@ export function buildInsightsDashboard({
   };
   const buckets = splitRange(current.start, rangeDays, 6);
 
-  function buildMetric(
-    label: string,
-    getValue: (range: DateRange) => number,
-    format = (value: number) => value.toLocaleString()
-  ): InsightsSummaryMetric {
-    const value = getValue(current);
-    const delta = value - getValue(previous);
-    return {
-      deltaLabel:
-        delta === 0
-          ? "No change vs previous period"
-          : `${delta > 0 ? "+" : ""}${delta.toLocaleString()} vs previous period`,
-      label,
-      trend: buckets.map(getValue),
-      value: format(value),
-    };
-  }
+  const habitSummary = summarizeHabitStatuses(
+    habitStatuses,
+    current,
+    previous,
+    buckets
+  );
+  const dailySummary = summarizeDailyOutcomes(
+    dailySummaries,
+    current,
+    previous,
+    buckets
+  );
+  const focusSummary = summarizeFocusSessions(
+    focusSessions,
+    current,
+    previous,
+    buckets
+  );
 
-  const getStatuses = (range: DateRange) =>
-    habitStatuses.filter(({ periodEnd }) => isWithin(periodEnd, range));
-  const countDays = (
-    range: DateRange,
-    matches: (summary: DailySummary) => boolean
-  ) =>
-    dailySummaries.filter(
-      (summary) => isWithin(summary.date, range) && matches(summary)
-    ).length;
-
-  const currentStatuses = getStatuses(current);
-  const currentRate = toRate(getTotals(currentStatuses));
-  const previousRate = toRate(getTotals(getStatuses(previous)));
+  const currentRate = toRate(habitSummary.currentTotals);
+  const previousRate = toRate(habitSummary.previousTotals);
+  const momentumSparkline = buckets
+    .map((_, index) => ({
+      completed: habitSummary.completedTrend[index] ?? 0,
+      total: habitSummary.totalTrend[index] ?? 0,
+    }))
+    .filter(({ total }) => total > 0)
+    .map(toRate);
 
   return {
     habitLeaderboard: buildHabitLeaderboard(
-      currentStatuses,
+      habitSummary.currentStatuses,
       splitRange(current.start, rangeDays, 8)
     ),
     isEmpty:
-      currentStatuses.length === 0 &&
-      !dailySummaries.some(({ date }) => isWithin(date, current)) &&
-      !focusSessions.some(({ completedDate }) =>
-        isWithin(completedDate, current)
-      ),
+      habitSummary.currentStatuses.length === 0 &&
+      !dailySummary.hasCurrentSummary &&
+      !focusSummary.hasCurrentFocus,
     momentum: buildMomentum(
       currentRate,
       previousRate,
       streak.currentStreak,
-      getRateTrend(currentStatuses, buckets)
+      momentumSparkline
     ),
     period: {
       currentEnd: current.end,
@@ -422,34 +566,42 @@ export function buildInsightsDashboard({
       label: rangeDays === 365 ? "Last year" : `Last ${rangeDays} days`,
     },
     smartInsights: buildSmartInsights(
-      currentStatuses,
+      habitSummary.currentStatuses,
       currentRate,
       previousRate,
       rangeDays
     ),
     summary: {
-      completed: buildMetric(
+      completed: buildSummaryMetric(
         "Completed",
-        (range) => getTotals(getStatuses(range)).completed
+        habitSummary.currentTotals.completed,
+        habitSummary.previousTotals.completed,
+        habitSummary.completedTrend
       ),
-      focus: buildMetric(
+      focus: buildSummaryMetric(
         "Focus hours",
-        (range) =>
-          getFocusMinutes(
-            focusSessions.filter(({ completedDate }) =>
-              isWithin(completedDate, range)
-            )
-          ),
+        focusSummary.currentFocusMinutes,
+        focusSummary.previousFocusMinutes,
+        focusSummary.focusMinutesTrend,
         formatFocusMinutes
       ),
-      perfectDays: buildMetric("Perfect days", (range) =>
-        countDays(range, ({ allCompleted }) => allCompleted)
+      perfectDays: buildSummaryMetric(
+        "Perfect days",
+        dailySummary.currentPerfectDays,
+        dailySummary.previousPerfectDays,
+        dailySummary.perfectDaysTrend
       ),
-      savedStreaks: buildMetric("Saved streaks", (range) =>
-        countDays(range, ({ freezeUsed }) => freezeUsed)
+      savedStreaks: buildSummaryMetric(
+        "Saved streaks",
+        dailySummary.currentSavedStreaks,
+        dailySummary.previousSavedStreaks,
+        dailySummary.savedStreaksTrend
       ),
     },
-    weekdayRhythm: buildWeekdayRhythm(currentStatuses, timezone),
-    weeklyCompletion: buildWeeklyCompletion(currentStatuses, current),
+    weekdayRhythm: buildWeekdayRhythm(habitSummary.currentStatuses, timezone),
+    weeklyCompletion: buildWeeklyCompletion(
+      habitSummary.currentStatuses,
+      current
+    ),
   };
 }

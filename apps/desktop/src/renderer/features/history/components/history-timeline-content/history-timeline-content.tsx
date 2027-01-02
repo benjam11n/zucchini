@@ -44,7 +44,7 @@ export function HistoryTimelineContent({
               isSelected={selectedDate === day.date}
               isToday={day.date === todayDate}
               key={day.date}
-              onSelect={() => onSelectDate(day.date)}
+              onSelect={onSelectDate}
             />
           ))}
         </div>

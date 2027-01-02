@@ -36,19 +36,23 @@ export function validate<T>(
   );
 }
 
+function createEnvelopeSchema(payloadSchemas: Record<string, ZodType>) {
+  return z.strictObject({
+    payload: z.unknown().optional(),
+    type: z.enum(Object.keys(payloadSchemas)),
+  });
+}
+
+const commandEnvelopeSchema = createEnvelopeSchema(appCommandSchemas);
+const queryEnvelopeSchema = createEnvelopeSchema(appQuerySchemas);
+
 function validateMessage(
   label: string,
+  envelopeSchema: ReturnType<typeof createEnvelopeSchema>,
   payloadSchemas: Record<string, ZodType>,
   value: unknown
 ) {
-  const { payload, type } = validate(
-    label,
-    z.strictObject({
-      payload: z.unknown().optional(),
-      type: z.enum(Object.keys(payloadSchemas)),
-    }),
-    value
-  );
+  const { payload, type } = validate(label, envelopeSchema, value);
 
   return {
     payload: validate(label, payloadSchemas[type] ?? z.never(), payload, [
@@ -59,9 +63,19 @@ function validateMessage(
 }
 
 export function validateAppCommand(value: unknown): AppCommand {
-  return validateMessage("app command", appCommandSchemas, value) as AppCommand;
+  return validateMessage(
+    "app command",
+    commandEnvelopeSchema,
+    appCommandSchemas,
+    value
+  ) as AppCommand;
 }
 
 export function validateAppQuery(value: unknown): AppQuery {
-  return validateMessage("app query", appQuerySchemas, value) as AppQuery;
+  return validateMessage(
+    "app query",
+    queryEnvelopeSchema,
+    appQuerySchemas,
+    value
+  ) as AppQuery;
 }

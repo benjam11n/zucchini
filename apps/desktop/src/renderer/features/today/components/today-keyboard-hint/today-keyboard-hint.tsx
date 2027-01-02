@@ -1,4 +1,4 @@
-import type { TodayKeyboardRow } from "@/renderer/features/today/hooks/use-today-keyboard";
+import { useTodayKeyboardHintStore } from "@/renderer/features/today/hooks/use-today-keyboard";
 import { Kbd, KbdGroup } from "@/renderer/shared/components/ui/kbd";
 
 const HINTS = {
@@ -15,11 +15,8 @@ const HINTS = {
   ],
 };
 
-export function TodayKeyboardHint({
-  kind,
-}: {
-  kind: TodayKeyboardRow["kind"] | null;
-}) {
+export function TodayKeyboardHint() {
+  const kind = useTodayKeyboardHintStore((store) => store.kind);
   if (!kind) {
     return null;
   }

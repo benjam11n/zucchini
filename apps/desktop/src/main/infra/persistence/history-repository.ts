@@ -9,6 +9,7 @@ import {
   habits,
 } from "@/main/infra/db/schema";
 import type { SqliteDatabaseClient } from "@/main/infra/db/sqlite-client";
+import { getSystemTimeZone } from "@/shared/domain/date-key";
 import type { DayStatus, DayStatusKind } from "@/shared/domain/day-status";
 import { toFocusMinutes } from "@/shared/domain/focus-session";
 import type {
@@ -97,15 +98,22 @@ export class SqliteHistoryRepository {
   }
 
   private getActiveHabits(date: string): Habit[] {
-    const pausePeriods = this.habitsRepository.getPausePeriods();
-
-    return this.habitsRepository.getHabits().filter((habit) =>
-      isHabitActiveOnDate(
-        habit,
-        date,
-        pausePeriods.filter(({ habitId }) => habitId === habit.id)
-      )
+    const pausePeriodsByHabitId = Map.groupBy(
+      this.habitsRepository.getPausePeriods(),
+      ({ habitId }) => habitId
     );
+    const timeZone = getSystemTimeZone();
+
+    return this.habitsRepository
+      .getHabits()
+      .filter((habit) =>
+        isHabitActiveOnDate(
+          habit,
+          date,
+          pausePeriodsByHabitId.get(habit.id) ?? [],
+          timeZone
+        )
+      );
   }
 
   getHabitsWithStatus(date: string): HabitWithStatus[] {
@@ -114,12 +122,15 @@ export class SqliteHistoryRepository {
       .from(habitPeriodStatus)
       .where(isInPeriodContaining(date))
       .all();
+    const statusByKey = new Map(
+      statuses.map((status) => [
+        `${status.frequency}:${status.habitId}`,
+        status,
+      ])
+    );
 
     return this.getActiveHabits(date).map((habit) => {
-      const status = statuses.find(
-        ({ frequency, habitId }) =>
-          habitId === habit.id && frequency === habit.frequency
-      );
+      const status = statusByKey.get(`${habit.frequency}:${habit.id}`);
 
       return {
         ...habit,
@@ -130,9 +141,29 @@ export class SqliteHistoryRepository {
   }
 
   getHabitWithStatus(date: string, habitId: number): HabitWithStatus | null {
-    return (
-      this.getHabitsWithStatus(date).find(({ id }) => id === habitId) ?? null
-    );
+    const habit = this.habitsRepository.getHabitById(habitId);
+    if (
+      !habit ||
+      !isHabitActiveOnDate(
+        habit,
+        date,
+        this.habitsRepository.getPausePeriodsForHabit(habitId)
+      )
+    ) {
+      return null;
+    }
+
+    const status = this.client.db
+      .select()
+      .from(habitPeriodStatus)
+      .where(isStatusFor(habit, date))
+      .get();
+
+    return {
+      ...habit,
+      completed: status?.completed ?? false,
+      completedCount: status?.completedCount ?? 0,
+    };
   }
 
   getDayStatus(date: string): DayStatus | null {
@@ -187,6 +218,29 @@ export class SqliteHistoryRepository {
         and(
           lte(habitPeriodStatus.periodStart, end),
           gte(habitPeriodStatus.periodEnd, start)
+        )
+      )
+      .orderBy(
+        asc(habitPeriodStatus.periodStart),
+        asc(habitPeriodStatus.habitSortOrder),
+        asc(habitPeriodStatus.habitId)
+      )
+      .all()
+      .map(mapHabitPeriodStatusSnapshot);
+  }
+
+  getDailyHistoricalHabitPeriodStatusesInRange(
+    start: string,
+    end: string
+  ): HabitPeriodStatusSnapshot[] {
+    return this.client.db
+      .select()
+      .from(habitPeriodStatus)
+      .where(
+        and(
+          eq(habitPeriodStatus.frequency, "daily"),
+          gte(habitPeriodStatus.periodStart, start),
+          lte(habitPeriodStatus.periodStart, end)
         )
       )
       .orderBy(
@@ -449,12 +503,74 @@ export class SqliteHistoryRepository {
     date: string,
     goals: FocusQuotaGoal[]
   ): FocusQuotaGoalWithStatus[] {
-    return goals.map((goal) => {
-      const period = getHabitPeriod(goal.frequency, date);
+    if (goals.length === 0) {
+      return [];
+    }
+
+    const goalsWithPeriod = goals.map((goal) => ({
+      goal,
+      period: getHabitPeriod(goal.frequency, date),
+    }));
+
+    const [firstGoal] = goalsWithPeriod;
+    if (!firstGoal) {
+      return [];
+    }
+
+    if (goalsWithPeriod.length === 1) {
+      const { goal, period } = firstGoal;
       const completedMinutes = this.getFocusMinutesInRange(
         period.start,
         period.end
       );
+      return [
+        {
+          ...goal,
+          completed: completedMinutes >= goal.targetMinutes,
+          completedMinutes,
+          kind: "focus-quota",
+          periodEnd: period.end,
+          periodStart: period.start,
+        },
+      ];
+    }
+
+    let minStart = firstGoal.period.start;
+    let maxEnd = firstGoal.period.end;
+    for (const { period } of goalsWithPeriod) {
+      if (period.start < minStart) {
+        minStart = period.start;
+      }
+      if (period.end > maxEnd) {
+        maxEnd = period.end;
+      }
+    }
+
+    const sessions = this.client.db
+      .select({
+        completedDate: focusSessions.completedDate,
+        durationSeconds: focusSessions.durationSeconds,
+      })
+      .from(focusSessions)
+      .where(
+        and(
+          gte(focusSessions.completedDate, minStart),
+          lte(focusSessions.completedDate, maxEnd)
+        )
+      )
+      .all();
+
+    return goalsWithPeriod.map(({ goal, period }) => {
+      let totalSeconds = 0;
+      for (const session of sessions) {
+        if (
+          session.completedDate >= period.start &&
+          session.completedDate <= period.end
+        ) {
+          totalSeconds += session.durationSeconds;
+        }
+      }
+      const completedMinutes = toFocusMinutes(totalSeconds);
 
       return {
         ...goal,

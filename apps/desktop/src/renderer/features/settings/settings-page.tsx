@@ -50,7 +50,8 @@ export function SettingsPage({
   onCommand,
   settings,
 }: SettingsPageProps) {
-  const { fieldErrors, savePhase } = useSettingsStore();
+  const fieldErrors = useSettingsStore((store) => store.fieldErrors);
+  const savePhase = useSettingsStore((store) => store.savePhase);
   const saveStatus = SAVE_STATUS[savePhase];
   const cardProps = { fieldErrors, onChange: changeSettings, settings };
 

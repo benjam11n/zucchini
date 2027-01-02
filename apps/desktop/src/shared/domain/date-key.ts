@@ -30,9 +30,16 @@ function shiftDateKey(dateKey: string, update: (date: Date) => void): string {
   return toDateKey(date);
 }
 
+const dateKeyFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function toDateKeyInTimeZone(date: Date, timeZone: string): string {
   // The Swedish locale formats dates as YYYY-MM-DD.
-  return date.toLocaleDateString("sv-SE", { timeZone });
+  let formatter = dateKeyFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("sv-SE", { timeZone });
+    dateKeyFormatters.set(timeZone, formatter);
+  }
+  return formatter.format(date);
 }
 
 export function getSystemTimeZone(): string {

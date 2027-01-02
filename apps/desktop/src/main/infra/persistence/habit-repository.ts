@@ -1,4 +1,4 @@
-import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 
 import { habitPausePeriods, habits } from "@/main/infra/db/schema";
 import type { SqliteDatabaseClient } from "@/main/infra/db/sqlite-client";
@@ -39,26 +39,69 @@ export class SqliteHabitsRepository {
   }
 
   getHabits(): Habit[] {
-    return this.client.db
+    const activePauses = this.client.db
       .select({
-        ...getTableColumns(habits),
-        pausedAt: sql<
-          string | null
-        >`(select paused_at from habit_pause_periods where habit_id = ${habits.id} and resumed_at is null order by paused_at desc, id desc limit 1)`,
+        habitId: habitPausePeriods.habitId,
+        pausedAt: habitPausePeriods.pausedAt,
       })
+      .from(habitPausePeriods)
+      .where(isNull(habitPausePeriods.resumedAt))
+      .orderBy(desc(habitPausePeriods.pausedAt), desc(habitPausePeriods.id))
+      .all();
+    const pausedAtByHabitId = new Map<number, string>();
+    for (const { habitId, pausedAt } of activePauses) {
+      if (!pausedAtByHabitId.has(habitId)) {
+        pausedAtByHabitId.set(habitId, pausedAt);
+      }
+    }
+
+    return this.client.db
+      .select()
       .from(habits)
       .where(eq(habits.isArchived, false))
       .orderBy(asc(habits.sortOrder), asc(habits.id))
       .all()
-      .map(mapHabit);
+      .map((row) =>
+        mapHabit({ ...row, pausedAt: pausedAtByHabitId.get(row.id) ?? null })
+      );
   }
 
   getHabitById(habitId: number): Habit | null {
-    return this.getHabits().find(({ id }) => id === habitId) ?? null;
+    const row = this.client.db
+      .select()
+      .from(habits)
+      .where(and(eq(habits.id, habitId), eq(habits.isArchived, false)))
+      .get();
+    if (!row) {
+      return null;
+    }
+
+    const activePause = this.client.db
+      .select({ pausedAt: habitPausePeriods.pausedAt })
+      .from(habitPausePeriods)
+      .where(
+        and(
+          eq(habitPausePeriods.habitId, habitId),
+          isNull(habitPausePeriods.resumedAt)
+        )
+      )
+      .orderBy(desc(habitPausePeriods.pausedAt), desc(habitPausePeriods.id))
+      .limit(1)
+      .get();
+
+    return mapHabit({ ...row, pausedAt: activePause?.pausedAt ?? null });
   }
 
   getPausePeriods(): HabitPausePeriod[] {
     return this.client.db.select().from(habitPausePeriods).all();
+  }
+
+  getPausePeriodsForHabit(habitId: number): HabitPausePeriod[] {
+    return this.client.db
+      .select()
+      .from(habitPausePeriods)
+      .where(eq(habitPausePeriods.habitId, habitId))
+      .all();
   }
 
   insertHabit(habit: NewHabit, createdAt: string): number {

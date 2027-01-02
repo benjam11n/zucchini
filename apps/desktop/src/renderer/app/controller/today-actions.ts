@@ -12,13 +12,25 @@ import type { TodayState } from "@/shared/read-models/today-state";
 
 const latestStatusCommands = new Map<number, HabitStatusCommand>();
 
-async function applyTodayState(todayState: TodayState): Promise<void> {
+async function applyTodayState(
+  todayState: TodayState,
+  refreshManagedHabits = true
+): Promise<void> {
+  if (!refreshManagedHabits) {
+    useTodayStore.setState({ todayState });
+    return;
+  }
+
   const managedHabits = await window.desktop.query({ type: "habit.list" });
   useTodayStore.setState({ managedHabits, todayState });
 }
 
 export async function reloadToday(): Promise<void> {
-  await applyTodayState(await window.desktop.query({ type: "today.get" }));
+  const [todayState, managedHabits] = await Promise.all([
+    window.desktop.query({ type: "today.get" }),
+    window.desktop.query({ type: "habit.list" }),
+  ]);
+  useTodayStore.setState({ managedHabits, todayState });
 }
 
 function getNextCompletedCount(
@@ -138,7 +150,11 @@ export async function runTodayCommand(command: TodayCommand): Promise<boolean> {
     if (command.type === "habit.reorder") {
       applyHabitOrder(command.payload.habitIds);
     }
-    await applyTodayState(await window.desktop.command(command));
+    const changesManagedHabits = command.type.startsWith("habit.");
+    await applyTodayState(
+      await window.desktop.command(command),
+      changesManagedHabits
+    );
     return true;
   } catch (error) {
     toast.error(getErrorMessage(error));

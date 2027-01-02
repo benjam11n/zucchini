@@ -80,6 +80,8 @@ const desktopApi: DesktopApi = {
     ),
   onFocusTimerStateChanged: (listener) =>
     subscribeToChannel(APP_IPC_CHANNELS.focusTimerStateChanged, listener),
+  onTodayStateChanged: (listener) =>
+    subscribeToChannel(APP_IPC_CHANNELS.todayStateChanged, listener),
   openAutoBackupFolder: () =>
     invokeDesktop(APP_IPC_CHANNELS.openAutoBackupFolder),
   openDataFolder: () => invokeDesktop(APP_IPC_CHANNELS.openDataFolder),

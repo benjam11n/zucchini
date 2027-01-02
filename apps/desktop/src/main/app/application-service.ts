@@ -1,5 +1,8 @@
 import { syncRollingState } from "@/main/features/streaks/sync-service";
-import { buildTodayState } from "@/main/features/today/state-builder";
+import {
+  buildHabitStatusPatch,
+  buildTodayState,
+} from "@/main/features/today/state-builder";
 import type { SqliteAppRepository } from "@/main/infra/persistence/sqlite-app-repository";
 import type { ApplicationService } from "@/main/ports/application-service";
 import type {
@@ -40,6 +43,7 @@ export class AppApplicationService implements ApplicationService {
   private readonly repository: SqliteAppRepository;
   private readonly clock: Clock;
   private initialized = false;
+  private lastSyncedDate: string | null = null;
 
   constructor(repository: SqliteAppRepository, clock: Clock) {
     this.repository = repository;
@@ -59,24 +63,36 @@ export class AppApplicationService implements ApplicationService {
   execute<K extends AppCommand["type"]>(
     command: { [P in K]: Extract<AppCommand, { type: P }> }[K]
   ): ResultForAppCommandType<K> {
-    return this.run(command.type, () =>
-      this.commandHandlers[command.type](command)
-    );
+    this.initialize();
+    const today = this.clock.todayKey();
+    const needsSync = this.lastSyncedDate !== today;
+    const result = this.repository.runInTransaction(command.type, () => {
+      if (needsSync) {
+        syncRollingState(this.repository, this.clock);
+      }
+      return this.commandHandlers[command.type](command);
+    });
+    if (needsSync) {
+      this.lastSyncedDate = today;
+    }
+    return result;
   }
 
   read<K extends AppQuery["type"]>(
     query: { [P in K]: Extract<AppQuery, { type: P }> }[K]
   ): ResultForAppQueryType<K> {
-    return this.run(query.type, () => this.queryHandlers[query.type](query));
-  }
-
-  /** Settles past days first, so every command and query sees current streaks. */
-  private run<A>(label: string, handler: () => A): A {
     this.initialize();
-    return this.repository.runInTransaction(label, () => {
-      syncRollingState(this.repository, this.clock);
-      return handler();
-    });
+    const today = this.clock.todayKey();
+    if (this.lastSyncedDate !== today) {
+      this.repository.runInTransaction("syncRollingState", () => {
+        syncRollingState(this.repository, this.clock);
+      });
+      this.lastSyncedDate = today;
+    }
+
+    return this.repository.client.run(query.type, () =>
+      this.queryHandlers[query.type](query)
+    );
   }
 
   private nowIso(): string {
@@ -84,17 +100,13 @@ export class AppApplicationService implements ApplicationService {
   }
 
   private getTodayState(): TodayState {
-    return buildTodayState(this.repository, this.clock);
+    return buildTodayState(this.repository, this.clock, {
+      ensureStatusRows: false,
+    });
   }
 
   private getHabitStatusPatch(habitId: number): HabitStatusPatch {
-    const { categoryStreaks, habits, streak } = this.getTodayState();
-    const habit = habits.find(({ id }) => id === habitId);
-    if (!habit) {
-      throw new Error(`Habit ${habitId} is not scheduled for today.`);
-    }
-
-    return { categoryStreaks, habit, streak };
+    return buildHabitStatusPatch(this.repository, this.clock, habitId);
   }
 
   private adjustHabitProgress(
@@ -174,9 +186,10 @@ export class AppApplicationService implements ApplicationService {
       return this.getTodayState();
     },
     "habit.create": ({ payload }) => {
-      const { habits } = this.repository;
+      const { habits, history } = this.repository;
       const habitId = habits.insertHabit(payload, this.nowIso());
       habits.reorderHabits([habitId, ...this.getOtherHabitIds(habitId)]);
+      history.ensureStatusRowsForDate(this.clock.todayKey());
       return this.getTodayState();
     },
     "habit.decrementProgress": ({ payload }) =>
@@ -208,6 +221,7 @@ export class AppApplicationService implements ApplicationService {
     },
     "habit.resume": ({ payload }) => {
       this.repository.habits.resumeHabit(payload.habitId, this.nowIso());
+      this.repository.history.ensureStatusRowsForDate(this.clock.todayKey());
       return this.getTodayState();
     },
     "habit.toggle": ({ payload }) => {

@@ -18,8 +18,10 @@ const LEASE_TTL_MS = 2500;
 
 /** Runs the timer. The main window and the widget both use it. */
 export function useFocusTimer(settings: PomodoroTimerSettings): void {
-  const timerState = useFocusStore((store) => store.timerState);
-  const { status } = timerState;
+  const status = useFocusStore((store) => store.timerState.status);
+  const currentFocusDurationMs = useFocusStore(
+    (store) => store.timerState.focusDurationMs
+  );
   const getSettings = useEffectEvent(() => settings);
 
   useEffect(() => {
@@ -62,16 +64,16 @@ export function useFocusTimer(settings: PomodoroTimerSettings): void {
 
   const focusDurationMs = getFocusDurationMs(settings);
   useEffect(() => {
-    if (status === "idle" && timerState.focusDurationMs !== focusDurationMs) {
-      useFocusStore.setState({
+    if (status === "idle" && currentFocusDurationMs !== focusDurationMs) {
+      useFocusStore.setState(({ timerState }) => ({
         timerState: {
           ...timerState,
           focusDurationMs,
           remainingMs: focusDurationMs,
         },
-      });
+      }));
     }
-  }, [focusDurationMs, status, timerState]);
+  }, [currentFocusDurationMs, focusDurationMs, status]);
 
   useEffect(() => {
     if (status !== "running") {

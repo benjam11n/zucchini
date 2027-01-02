@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 import { describeContribution } from "@/renderer/features/history/lib/history-contributions";
 import type {
   ContributionCell,
@@ -10,7 +12,7 @@ import { formatDateKey } from "@/shared/domain/date-format";
 interface ContributionSquareProps {
   cell: ContributionCell;
   isSelected: boolean;
-  onSelect: () => void;
+  onSelect: (date: string) => void;
 }
 
 const INTENSITY_CLASS_NAMES: Record<ContributionIntensity, string> = {
@@ -31,7 +33,7 @@ function getSquareClassName({ intensity, status }: ContributionCell): string {
   return INTENSITY_CLASS_NAMES[intensity];
 }
 
-export function ContributionSquare({
+export const ContributionSquare = memo(function ContributionSquare({
   cell,
   isSelected,
   onSelect,
@@ -59,9 +61,9 @@ export function ContributionSquare({
           isSelected && "ring-1 ring-primary ring-offset-1"
         )}
         disabled={cell.status === "empty"}
-        onClick={onSelect}
+        onClick={() => onSelect(cell.date)}
         type="button"
       />
     </Tooltip>
   );
-}
+});

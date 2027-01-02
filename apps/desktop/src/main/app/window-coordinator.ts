@@ -59,15 +59,27 @@ export class WindowCoordinator {
   }
 
   showFocusWidget(): void {
+    const existed = this.focusWidgetWindow !== null;
     const window = this.ensureFocusWidgetWindow();
+    if (!existed) {
+      return;
+    }
     window.setBounds(clampFocusWidgetBounds(window.getBounds()));
     window.showInactive();
+    window.webContents.send(APP_IPC_CHANNELS.todayStateChanged);
   }
 
   // The focus widget needs the same updates as the main window.
-  broadcast(channel: string, payload: unknown): void {
+  broadcast(channel: string, payload?: unknown): void {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(channel, payload);
+    }
+  }
+
+  notifyFocusWidgetTodayChanged(): void {
+    const window = this.focusWidgetWindow;
+    if (window && !window.isDestroyed() && window.isVisible()) {
+      window.webContents.send(APP_IPC_CHANNELS.todayStateChanged);
     }
   }
 

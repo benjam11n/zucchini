@@ -36,6 +36,7 @@ import type { AppSettings } from "@/shared/domain/settings";
 interface RegisterIpcHandlersOptions {
   broadcastFocusSessionRecorded: (session: FocusSession) => void;
   broadcastFocusTimerStateChanged: (state: PersistedFocusTimerState) => void;
+  broadcastTodayStateChanged?: () => void;
   getFocusTimerShortcutStatus: () => FocusTimerShortcutStatus;
   onClearData: () => boolean;
   onChooseBackupForRestore: () => Promise<BackupRestorePreview | null>;
@@ -77,6 +78,7 @@ function registerHandler<TArgs extends unknown[], TResult>(
 export function registerIpcHandlers({
   broadcastFocusSessionRecorded,
   broadcastFocusTimerStateChanged,
+  broadcastTodayStateChanged,
   focusTimerCoordinator,
   getFocusTimerShortcutStatus,
   onClearData,
@@ -101,6 +103,9 @@ export function registerIpcHandlers({
       broadcastFocusTimerStateChanged(result as PersistedFocusTimerState);
     } else if (command.type === "settings.update") {
       onSettingsChanged(result as AppSettings);
+      broadcastTodayStateChanged?.();
+    } else {
+      broadcastTodayStateChanged?.();
     }
 
     return result;

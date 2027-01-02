@@ -86,6 +86,18 @@ function readClosedDay({ history }: SqliteAppRepository, date: string) {
   };
 }
 
+function saveChangedStreaks<TState>(
+  persisted: readonly TState[],
+  next: readonly TState[],
+  save: (changed: TState[]) => void
+): void {
+  const persistedSet = new Set(persisted);
+  const changed = next.filter((state) => !persistedSet.has(state));
+  if (changed.length > 0) {
+    save(changed);
+  }
+}
+
 function syncHabitStreaks(
   repository: SqliteAppRepository,
   firstTrackedDate: string,
@@ -95,7 +107,14 @@ function syncHabitStreaks(
     .getHabits()
     .filter(isDailyHabit)
     .map(({ id }) => id);
+  if (habitIds.length === 0) {
+    return;
+  }
+
   const persisted = repository.streaks.getPersistedHabitStreakStates(habitIds);
+  const persistedById = new Map(
+    persisted.map((state) => [state.habitId, state])
+  );
   // Without any saved streaks, every habit is backfilled from its history.
   const newStreak = {
     ...EMPTY_STREAK,
@@ -103,7 +122,7 @@ function syncHabitStreaks(
   };
   const states = habitIds.map(
     (habitId) =>
-      persisted.find((state) => state.habitId === habitId) ?? {
+      persistedById.get(habitId) ?? {
         ...newStreak,
         habitId,
       }
@@ -114,25 +133,30 @@ function syncHabitStreaks(
       repository,
       date
     );
-    const habits = repository.history.getHabitsWithStatus(date);
+    const habitById = new Map(
+      repository.history
+        .getHabitsWithStatus(date)
+        .map((habit) => [habit.id, habit])
+    );
+    const incompleteCarryoverIds = new Set(
+      incompleteCarryovers.map(({ id }) => id)
+    );
 
     return ({ currentStreak, habitId }) => {
-      const habit = habits.find(({ id }) => id === habitId);
+      const habit = habitById.get(habitId);
       if (dayStatus || freezeUsed || !habit) {
         return "neutral";
       }
 
       const isBlocked =
-        currentStreak > 0 &&
-        incompleteCarryovers.some(({ id }) => id === habitId);
+        currentStreak > 0 && incompleteCarryoverIds.has(habitId);
       return habit.completed && !isBlocked ? "complete" : "missed";
     };
   });
 
-  const changed = next.filter((state) => !persisted.includes(state));
-  if (changed.length > 0) {
-    repository.streaks.savePersistedHabitStreakStates(changed);
-  }
+  saveChangedStreaks(persisted, next, (changed) =>
+    repository.streaks.savePersistedHabitStreakStates(changed)
+  );
 }
 
 function syncCategoryStreaks(
@@ -141,9 +165,12 @@ function syncCategoryStreaks(
   yesterday: string
 ): void {
   const persisted = repository.streaks.getPersistedCategoryStreakStates();
+  const persistedByCategory = new Map(
+    persisted.map((state) => [state.category, state])
+  );
   const states = HABIT_CATEGORY_SLOTS.map(
     ({ value: category }) =>
-      persisted.find((state) => state.category === category) ?? {
+      persistedByCategory.get(category) ?? {
         ...EMPTY_STREAK,
         category,
       }
@@ -151,14 +178,19 @@ function syncCategoryStreaks(
 
   const next = catchUpStreaks(states, firstTrackedDate, yesterday, (date) => {
     const { dayStatus, incompleteCarryovers } = readClosedDay(repository, date);
-    const habits = repository.history
-      .getHistoricalHabitPeriodStatusesOverlappingRange(date, date)
-      .filter(isDailyHabit);
+    const habitsByCategory = Map.groupBy(
+      repository.history.getDailyHistoricalHabitPeriodStatusesInRange(
+        date,
+        date
+      ),
+      ({ category }) => category
+    );
+    const blockedCategories = new Set(
+      incompleteCarryovers.map(({ category }) => category)
+    );
 
     return ({ category, currentStreak }) => {
-      const categoryHabits = habits.filter(
-        (habit) => habit.category === category
-      );
+      const categoryHabits = habitsByCategory.get(category) ?? [];
       if (
         dayStatus === "rest" ||
         dayStatus === "sick" ||
@@ -167,9 +199,7 @@ function syncCategoryStreaks(
         return "neutral";
       }
 
-      const isBlocked =
-        currentStreak > 0 &&
-        incompleteCarryovers.some((habit) => habit.category === category);
+      const isBlocked = currentStreak > 0 && blockedCategories.has(category);
       if (categoryHabits.every(({ completed }) => completed) && !isBlocked) {
         return "complete";
       }
@@ -178,10 +208,9 @@ function syncCategoryStreaks(
     };
   });
 
-  const changed = next.filter((state) => !persisted.includes(state));
-  if (changed.length > 0) {
-    repository.streaks.savePersistedCategoryStreakStates(changed);
-  }
+  saveChangedStreaks(persisted, next, (changed) =>
+    repository.streaks.savePersistedCategoryStreakStates(changed)
+  );
 }
 
 /** Carries unfinished habits to the next day and returns the day's status. */

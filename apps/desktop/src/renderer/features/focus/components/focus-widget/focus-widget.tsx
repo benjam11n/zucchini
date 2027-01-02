@@ -1,11 +1,12 @@
 import { Pause, Play, RotateCcw, SkipForward, X } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useFocusTimer } from "@/renderer/features/focus/hooks/use-focus-timer";
 import { useFocusTimerNow } from "@/renderer/features/focus/hooks/use-focus-timer-now";
 import { formatTimerLabel } from "@/renderer/features/focus/lib/focus-timer-state";
 import { isFinalMinute } from "@/renderer/features/focus/lib/focus-timer-view-model";
+import { useFocusStore } from "@/renderer/features/focus/state/focus-store";
 import {
   resetFocusTimer,
   skipBreak,
@@ -21,23 +22,45 @@ import { getHabitCategoryProgress } from "@/shared/domain/habit";
 import { createDefaultAppSettings } from "@/shared/domain/settings";
 import type { TodayState } from "@/shared/read-models/today-state";
 
-const REFRESH_MS = 30_000;
 const DRAG_STYLE = { WebkitAppRegion: "drag" } as CSSProperties;
 const NO_DRAG_STYLE = { WebkitAppRegion: "no-drag" } as CSSProperties;
 const DEFAULT_SETTINGS = createDefaultAppSettings();
 
-/** The main window may change habits and settings while the widget is open. */
+function getMillisecondsUntilTomorrow(): number {
+  const now = new Date();
+  return new Date(now).setHours(24, 0, 0, 0) - now.getTime();
+}
+
+/** Refreshes when shown, on day rollover, or when today's state changes. */
 function useTodaySnapshot(): TodayState | null {
   const [todayState, setTodayState] = useState<TodayState | null>(null);
 
   useEffect(() => {
+    let midnightTimer = 0;
     const load = async () => {
       setTodayState(await window.desktop.query({ type: "today.get" }));
     };
+    const scheduleMidnightRefresh = () => {
+      midnightTimer = window.setTimeout(() => {
+        void load();
+        scheduleMidnightRefresh();
+      }, getMillisecondsUntilTomorrow());
+    };
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        void load();
+      }
+    };
 
     void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
+    scheduleMidnightRefresh();
+    const unsubscribe = window.desktop.onTodayStateChanged(() => void load());
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearTimeout(midnightTimer);
+      unsubscribe();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, []);
 
   return todayState;
@@ -70,14 +93,35 @@ function useWidgetWindow() {
   return widgetRef;
 }
 
+function FocusWidgetClock({ isBreak }: { isBreak: boolean }) {
+  const timerState = useFocusTimerNow();
+
+  return (
+    <p
+      className={cn(
+        "min-w-14 text-lg leading-none font-black tracking-tight tabular-nums",
+        isBreak && "text-muted-foreground",
+        isFinalMinute(timerState) && "text-amber-300"
+      )}
+    >
+      {formatTimerLabel(timerState.remainingMs)}
+    </p>
+  );
+}
+
 export function FocusWidget() {
   const widgetRef = useWidgetWindow();
   const todayState = useTodaySnapshot();
   const settings = todayState?.settings ?? DEFAULT_SETTINGS;
-  const timerState = useFocusTimerNow();
-  const { breakVariant, status } = timerState;
-  const isBreak = timerState.phase === "break";
+  const breakVariant = useFocusStore((store) => store.timerState.breakVariant);
+  const phase = useFocusStore((store) => store.timerState.phase);
+  const status = useFocusStore((store) => store.timerState.status);
+  const isBreak = phase === "break";
   const isIdle = status === "idle";
+  const categoryProgress = useMemo(
+    () => getHabitCategoryProgress(todayState?.habits ?? []),
+    [todayState?.habits]
+  );
 
   const toggle = () => toggleFocusTimer(settings);
   const reset = () => {
@@ -101,15 +145,7 @@ export function FocusWidget() {
           ref={widgetRef}
           style={DRAG_STYLE}
         >
-          <p
-            className={cn(
-              "min-w-14 text-lg leading-none font-black tracking-tight tabular-nums",
-              isBreak && "text-muted-foreground",
-              isFinalMinute(timerState) && "text-amber-300"
-            )}
-          >
-            {formatTimerLabel(timerState.remainingMs)}
-          </p>
+          <FocusWidgetClock isBreak={isBreak} />
 
           {isBreak ? (
             <p className="rounded-full border border-border bg-muted px-2 py-0.5 text-[0.7rem] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -165,9 +201,7 @@ export function FocusWidget() {
 
           <div className="px-0.5" style={NO_DRAG_STYLE}>
             <HabitActivityRingGlyph
-              categoryProgress={getHabitCategoryProgress(
-                todayState?.habits ?? []
-              )}
+              categoryProgress={categoryProgress}
               size={28}
             />
           </div>

@@ -47,9 +47,15 @@ export class SqliteDatabaseClient {
   }
 
   getSqlite(): DatabaseSync {
-    this.database ??= new DatabaseSync(this.getDatabasePath(), {
-      timeout: 5000,
-    });
+    if (!this.database) {
+      const database = new DatabaseSync(this.getDatabasePath(), {
+        timeout: 5000,
+      });
+      database.exec(
+        "pragma journal_mode = WAL; pragma synchronous = NORMAL; pragma temp_store = MEMORY; pragma cache_size = -16000;"
+      );
+      this.database = database;
+    }
     return this.database;
   }
 

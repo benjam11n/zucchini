@@ -33,16 +33,13 @@ function formatter(
   locale?: string,
   timeZone?: string
 ): Intl.DateTimeFormat {
-  const options = {
-    ...formats[format],
-    ...(timeZone ? { timeZone } : {}),
-  };
-  const cacheKey = JSON.stringify([format, locale ?? "", options]);
+  const cacheKey = `${format}|${locale ?? ""}|${timeZone ?? ""}`;
   const cachedFormatter = formatterCache.get(cacheKey);
   if (cachedFormatter) {
     return cachedFormatter;
   }
 
+  const options = timeZone ? { ...formats[format], timeZone } : formats[format];
   const nextFormatter = new Intl.DateTimeFormat(locale, options);
   formatterCache.set(cacheKey, nextFormatter);
   return nextFormatter;

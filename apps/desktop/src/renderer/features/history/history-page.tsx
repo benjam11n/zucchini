@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { ContributionGraph } from "@/renderer/features/history/components/contribution-graph/contribution-graph";
 import { HistoryPageHeader } from "@/renderer/features/history/components/history-page-header/history-page-header";
@@ -23,11 +23,14 @@ import { Tabs, TabsContent } from "@/renderer/shared/components/ui/tabs";
 import { useMediaQuery } from "@/renderer/shared/hooks/use-media-query";
 
 export function HistoryPage({ todayDate }: { todayDate: string }) {
-  const { error, historyByYear, historyYears, mode } = useHistoryStore();
+  const error = useHistoryStore((store) => store.error);
+  const historyYears = useHistoryStore((store) => store.historyYears);
+  const mode = useHistoryStore((store) => store.mode);
   const { days, month, selectedDay } = useHistoryMonth();
   const isNarrow = useMediaQuery("(max-width: 1023px)");
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
   const year = Number(month.slice(0, 4));
+  const yearHistory = useHistoryStore((store) => store.historyByYear[year]);
 
   useEffect(() => {
     void loadHistoryYears();
@@ -37,10 +40,10 @@ export function HistoryPage({ todayDate }: { todayDate: string }) {
     void loadHistoryYear(year);
   }, [todayDate, year]);
 
-  const selectDate = (selection: string) => {
+  const selectDate = useCallback((selection: string) => {
     useHistoryStore.setState({ selection });
     setIsSummaryOpen(true);
-  };
+  }, []);
 
   return (
     <>
@@ -69,7 +72,7 @@ export function HistoryPage({ todayDate }: { todayDate: string }) {
             ) : null}
             {mode === "timeline" ? (
               <ContributionGraph
-                history={historyByYear[year] ?? []}
+                history={yearHistory ?? []}
                 onSelectDate={selectDate}
                 selectedDate={selectedDay?.date}
                 todayDate={todayDate}

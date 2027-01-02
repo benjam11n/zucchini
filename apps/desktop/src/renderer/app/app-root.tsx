@@ -13,6 +13,7 @@ import { useFocusTimer } from "@/renderer/features/focus/hooks/use-focus-timer";
 import { useSettingsStore } from "@/renderer/features/settings/state/settings-store";
 import { useTodayStore } from "@/renderer/features/today/state/today-store";
 import { Toaster } from "@/renderer/shared/components/ui/sonner";
+import { TooltipProvider } from "@/renderer/shared/components/ui/tooltip";
 import { useThemeMode } from "@/renderer/shared/hooks/use-theme-mode";
 import { createDefaultPomodoroTimerSettings } from "@/shared/domain/settings";
 
@@ -36,10 +37,10 @@ function MainApp() {
 
   if (todayState && settings) {
     return (
-      <>
+      <TooltipProvider>
         <AppReadyShell settings={settings} todayState={todayState} />
         <Toaster theme={settings.themeMode} />
-      </>
+      </TooltipProvider>
     );
   }
 

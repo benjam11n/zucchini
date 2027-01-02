@@ -4,7 +4,7 @@ import { useAppStore } from "@/renderer/app/state/app-store";
 import { loadRecentHistory } from "@/renderer/features/history/state/history-store";
 import { loadWeeklyReviewOverview } from "@/renderer/features/weekly-review/state/weekly-review-store";
 import { getErrorMessage } from "@/renderer/shared/lib/error-message";
-import { toDateKey } from "@/shared/domain/date-key";
+import { isMonday, toDateKey } from "@/shared/domain/date-key";
 
 import { reloadToday } from "./today-actions";
 
@@ -12,8 +12,11 @@ export async function loadApp(): Promise<void> {
   useAppStore.setState({ bootError: null });
 
   try {
-    await reloadToday();
-    await Promise.all([loadRecentHistory(), loadWeeklyReviewOverview()]);
+    const tasks: Promise<void>[] = [reloadToday(), loadRecentHistory()];
+    if (isMonday(toDateKey(new Date()))) {
+      tasks.push(loadWeeklyReviewOverview());
+    }
+    await Promise.all(tasks);
   } catch (error) {
     useAppStore.setState({ bootError: getErrorMessage(error) });
   }

@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 import {
   formatFocusMinutes,
   getDailyCompletionPercent,
@@ -13,10 +15,10 @@ interface TimelineDayRowProps {
   day: HistorySummaryDay;
   isSelected: boolean;
   isToday: boolean;
-  onSelect: () => void;
+  onSelect: (date: string) => void;
 }
 
-export function TimelineDayRow({
+export const TimelineDayRow = memo(function TimelineDayRow({
   day,
   isSelected,
   isToday,
@@ -32,7 +34,7 @@ export function TimelineDayRow({
         "grid w-full grid-cols-[72px_1fr_72px_88px_72px_24px] items-center gap-3 border-b border-l-2 border-b-border/55 border-l-transparent px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
         isSelected && "border-l-primary bg-primary/5"
       )}
-      onClick={onSelect}
+      onClick={() => onSelect(day.date)}
       type="button"
     >
       <div className="font-medium text-foreground">
@@ -59,4 +61,4 @@ export function TimelineDayRow({
       </div>
     </button>
   );
-}
+});

@@ -9,6 +9,7 @@ import {
   getNextBreakVariant,
   isFinalMinute,
 } from "@/renderer/features/focus/lib/focus-timer-view-model";
+import { useFocusStore } from "@/renderer/features/focus/state/focus-store";
 import { Badge } from "@/renderer/shared/components/ui/badge";
 import { Button } from "@/renderer/shared/components/ui/button";
 import {
@@ -25,6 +26,21 @@ import type { AppSettings } from "@/shared/domain/settings";
 const TIMER_CLASS_NAME =
   "justify-center gap-1.5 text-center text-[clamp(4rem,12vw,7rem)] leading-none font-black tracking-[-0.04em] tabular-nums sm:gap-2.5";
 
+function FocusTimerReadout() {
+  const timerState = useFocusTimerNow();
+
+  return (
+    <p
+      className={cn(
+        TIMER_CLASS_NAME,
+        isFinalMinute(timerState) && "text-amber-300"
+      )}
+    >
+      {formatTimerLabel(timerState.remainingMs)}
+    </p>
+  );
+}
+
 interface FocusTimerCardProps {
   onOpenSettings: () => void;
   onSettingsChange: (settings: AppSettings) => void;
@@ -36,7 +52,7 @@ export function FocusTimerCard({
   onSettingsChange,
   settings,
 }: FocusTimerCardProps) {
-  const timerState = useFocusTimerNow();
+  const timerState = useFocusStore((store) => store.timerState);
   const phaseBadge = getFocusTimerPhaseBadge(timerState);
   const {
     focusCyclesBeforeLongBreak: cycles,
@@ -88,14 +104,7 @@ export function FocusTimerCard({
               valueSeconds={focusDefaultDurationSeconds}
             />
           ) : (
-            <p
-              className={cn(
-                TIMER_CLASS_NAME,
-                isFinalMinute(timerState) && "text-amber-300"
-              )}
-            >
-              {formatTimerLabel(timerState.remainingMs)}
-            </p>
+            <FocusTimerReadout />
           )}
 
           <div className="mt-4">

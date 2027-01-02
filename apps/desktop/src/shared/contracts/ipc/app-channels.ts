@@ -21,4 +21,5 @@ export const APP_IPC_CHANNELS = {
   resizeFocusWidget: "app:resizeFocusWidget",
   showFocusWidget: "app:showFocusWidget",
   showNotification: "app:showNotification",
+  todayStateChanged: "app:todayStateChanged",
 } as const;

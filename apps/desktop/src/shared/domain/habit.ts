@@ -157,20 +157,21 @@ export function isHabitPaused(habit: Pick<Habit, "pausedAt">): boolean {
   return habit.pausedAt !== null;
 }
 
-function toLocalDateKey(isoTimestamp: string): string {
-  return toDateKeyInTimeZone(new Date(isoTimestamp), getSystemTimeZone());
+function toLocalDateKey(isoTimestamp: string, timeZone: string): string {
+  return toDateKeyInTimeZone(new Date(isoTimestamp), timeZone);
 }
 
 /** Pauses start on the paused day and end on the resumed day. */
 export function isHabitActiveOnDate(
   habit: Pick<Habit, "frequency" | "selectedWeekdays">,
   dateKey: string,
-  pausePeriods: readonly Pick<HabitPausePeriod, "pausedAt" | "resumedAt">[]
+  pausePeriods: readonly Pick<HabitPausePeriod, "pausedAt" | "resumedAt">[],
+  timeZone = getSystemTimeZone()
 ): boolean {
   const isPaused = pausePeriods.some(
     ({ pausedAt, resumedAt }) =>
-      dateKey >= toLocalDateKey(pausedAt) &&
-      (resumedAt === null || dateKey < toLocalDateKey(resumedAt))
+      dateKey >= toLocalDateKey(pausedAt, timeZone) &&
+      (resumedAt === null || dateKey < toLocalDateKey(resumedAt, timeZone))
   );
   if (isPaused) {
     return false;

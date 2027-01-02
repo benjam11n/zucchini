@@ -39,6 +39,7 @@ export function installMockDesktopApi({
     onFocusSessionRecorded: vi.fn(() => vi.fn()),
     onFocusTimerActionRequested: vi.fn(() => vi.fn()),
     onFocusTimerStateChanged: vi.fn(() => vi.fn()),
+    onTodayStateChanged: vi.fn(() => vi.fn()),
     releaseFocusTimerLeadership: vi.fn().mockResolvedValue(null),
     resizeFocusWidget: vi.fn().mockResolvedValue(null),
     showFocusWidget: vi.fn().mockResolvedValue(null),

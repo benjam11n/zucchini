@@ -12,6 +12,7 @@ import type { HabitPeriodStatusSnapshot } from "@/shared/domain/habit-period-sta
 import type { HabitStreak } from "@/shared/domain/habit-streak";
 import type { DailySummary } from "@/shared/domain/streak";
 import { previewOpenDay } from "@/shared/domain/streak-engine";
+import type { HabitStatusPatch } from "@/shared/read-models/habit-status-patch";
 import type { TodayState } from "@/shared/read-models/today-state";
 
 export function buildHistoricalHabitsByDate(
@@ -30,7 +31,12 @@ export function buildHistoricalHabitsByDate(
       date <= status.periodEnd;
       date = addDays(date, 1)
     ) {
-      habitsByDate.set(date, [...(habitsByDate.get(date) ?? []), habit]);
+      let habitsForDate = habitsByDate.get(date);
+      if (!habitsForDate) {
+        habitsForDate = [];
+        habitsByDate.set(date, habitsForDate);
+      }
+      habitsForDate.push(habit);
     }
   }
 
@@ -42,13 +48,15 @@ function buildHabitStreaks(
   dailyHabits: HabitWithStatus[],
   dayStatus: DayStatusKind | null
 ): Record<number, HabitStreak> {
-  const persisted = repository.streaks.getPersistedHabitStreakStates(
-    dailyHabits.map(({ id }) => id)
+  const persistedById = new Map(
+    repository.streaks
+      .getPersistedHabitStreakStates(dailyHabits.map(({ id }) => id))
+      .map((state) => [state.habitId, state])
   );
 
   return Object.fromEntries(
     dailyHabits.map(({ completed, id }) => {
-      const settled = persisted.find(({ habitId }) => habitId === id);
+      const settled = persistedById.get(id);
       const currentStreak =
         (settled?.currentStreak ?? 0) + (completed && !dayStatus ? 1 : 0);
 
@@ -69,11 +77,15 @@ function buildCategoryStreaks(
   dayStatus: DayStatusKind | null,
   habitCarryovers: HabitCarryover[]
 ): Record<HabitCategory, CategoryStreak> {
-  const persisted = repository.streaks.getPersistedCategoryStreakStates();
+  const persistedByCategory = new Map(
+    repository.streaks
+      .getPersistedCategoryStreakStates()
+      .map((state) => [state.category, state])
+  );
 
   return Object.fromEntries(
     HABIT_CATEGORY_SLOTS.map(({ value: category }) => {
-      const settled = persisted.find((state) => state.category === category);
+      const settled = persistedByCategory.get(category);
       const settledStreak = settled?.currentStreak ?? 0;
       const habits = dailyHabits.filter((habit) => habit.category === category);
       const isBlocked =
@@ -101,12 +113,14 @@ function buildCategoryStreaks(
   ) as Record<HabitCategory, CategoryStreak>;
 }
 
-export function buildTodayState(
+function readTodayProgress(
   repository: SqliteAppRepository,
-  clock: Clock
-): TodayState {
-  const today = clock.todayKey();
-  repository.history.ensureStatusRowsForDate(today);
+  today: string,
+  ensureStatusRows: boolean
+) {
+  if (ensureStatusRows) {
+    repository.history.ensureStatusRowsForDate(today);
+  }
 
   const habits = repository.history.getHabitsWithStatus(today);
   const dailyHabits = habits.filter(isDailyHabit);
@@ -118,6 +132,73 @@ export function buildTodayState(
     dailyHabits.every(({ completed }) => completed) &&
     (settledStreak.currentStreak === 0 ||
       habitCarryovers.every(({ completed }) => completed));
+  const streak = {
+    ...settledStreak,
+    ...previewOpenDay(settledStreak, allCompleted, dayStatus),
+  };
+
+  return { dailyHabits, dayStatus, habitCarryovers, habits, streak };
+}
+
+export function buildHabitStatusPatch(
+  repository: SqliteAppRepository,
+  clock: Clock,
+  habitId: number
+): HabitStatusPatch {
+  const { dailyHabits, dayStatus, habitCarryovers, habits, streak } =
+    readTodayProgress(repository, clock.todayKey(), false);
+  const habit = habits.find(({ id }) => id === habitId);
+  if (!habit) {
+    throw new Error(`Habit ${habitId} is not scheduled for today.`);
+  }
+
+  return {
+    categoryStreaks: buildCategoryStreaks(
+      repository,
+      dailyHabits,
+      dayStatus,
+      habitCarryovers
+    ),
+    habit,
+    streak,
+  };
+}
+
+export function buildTodaySummaryPreview(
+  repository: SqliteAppRepository,
+  clock: Clock
+): { date: string; habits: HabitWithStatus[]; summary: DailySummary } {
+  const today = clock.todayKey();
+  const { dailyHabits, dayStatus, habits, streak } = readTodayProgress(
+    repository,
+    today,
+    false
+  );
+  const allCompleted =
+    dailyHabits.length > 0 && dailyHabits.every((habit) => habit.completed);
+
+  return {
+    date: today,
+    habits,
+    summary: {
+      allCompleted,
+      completedAt: allCompleted ? clock.now().toISOString() : null,
+      date: today,
+      dayStatus,
+      freezeUsed: false,
+      streakCountAfterDay: streak.currentStreak,
+    },
+  };
+}
+
+export function buildTodayState(
+  repository: SqliteAppRepository,
+  clock: Clock,
+  options: { ensureStatusRows?: boolean } = {}
+): TodayState {
+  const today = clock.todayKey();
+  const { dailyHabits, dayStatus, habitCarryovers, habits, streak } =
+    readTodayProgress(repository, today, options.ensureStatusRows ?? true);
   const focusSeconds = repository.focusSessions
     .listSessionsInRange(today, today)
     .reduce((total, session) => total + session.durationSeconds, 0);
@@ -137,10 +218,7 @@ export function buildTodayState(
     habitStreaks: buildHabitStreaks(repository, dailyHabits, dayStatus),
     habits,
     settings: repository.settings.getSettings(),
-    streak: {
-      ...settledStreak,
-      ...previewOpenDay(settledStreak, allCompleted, dayStatus),
-    },
+    streak,
   };
 }
 

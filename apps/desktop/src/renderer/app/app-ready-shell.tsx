@@ -57,9 +57,10 @@ function CurrentPage({
   tab: AppTab;
   todayState: TodayState;
 }) {
-  const { fieldErrors } = useSettingsStore();
-  const { dayByDate, recentHistory } = useHistoryStore();
-  const { managedHabits } = useTodayStore();
+  const fieldErrors = useSettingsStore((store) => store.fieldErrors);
+  const dayByDate = useHistoryStore((store) => store.dayByDate);
+  const recentHistory = useHistoryStore((store) => store.recentHistory);
+  const managedHabits = useTodayStore((store) => store.managedHabits);
 
   switch (tab) {
     case "focus": {
@@ -124,8 +125,10 @@ function getRightSidebar(
 }
 
 function WeeklyReviewBanner({ todayDate }: { todayDate: string }) {
-  const { lastSeenWeekStart, overview } = useWeeklyReviewStore();
-  const review = overview?.latestReview;
+  const lastSeenWeekStart = useWeeklyReviewStore(
+    (store) => store.lastSeenWeekStart
+  );
+  const review = useWeeklyReviewStore((store) => store.overview?.latestReview);
 
   if (
     !review ||

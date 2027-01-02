@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 import { Tooltip } from "@/renderer/shared/components/ui/tooltip";
 import { cn } from "@/renderer/shared/lib/class-names";
 import { formatDateKey } from "@/shared/domain/date-format";
@@ -45,11 +47,16 @@ function getCellTooltip(
   return `${habitName} · ${dateLabel} · ${STATUS_LABELS[cell.status]}`;
 }
 
-export function HeatmapCell({ cell, habitName }: HeatmapCellProps) {
+export const HeatmapCell = memo(function HeatmapCell({
+  cell,
+  habitName,
+}: HeatmapCellProps) {
+  const tooltip = getCellTooltip(habitName, cell);
+
   return (
-    <Tooltip content={getCellTooltip(habitName, cell)}>
+    <Tooltip content={tooltip}>
       <div
-        aria-label={getCellTooltip(habitName, cell)}
+        aria-label={tooltip}
         className={cn(
           "size-7 rounded-md",
           getHeatmapCellClassName(cell.status)
@@ -57,4 +64,4 @@ export function HeatmapCell({ cell, habitName }: HeatmapCellProps) {
       />
     </Tooltip>
   );
-}
+});

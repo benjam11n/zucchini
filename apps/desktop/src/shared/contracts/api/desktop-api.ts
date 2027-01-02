@@ -116,6 +116,7 @@ export interface DesktopApi {
   onFocusTimerStateChanged: (
     listener: (state: PersistedFocusTimerState) => void
   ) => () => void;
+  onTodayStateChanged: (listener: () => void) => () => void;
   openDataFolder: () => Promise<string>;
   openAutoBackupFolder: () => Promise<string>;
   query: <Q extends AppQuery>(query: Q) => Promise<ResultForAppQuery<Q>>;

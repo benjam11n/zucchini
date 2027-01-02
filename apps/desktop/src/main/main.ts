@@ -135,6 +135,7 @@ async function start(): Promise<void> {
       windows.broadcast(APP_IPC_CHANNELS.focusSessionRecorded, focusSession),
     broadcastFocusTimerStateChanged: (state) =>
       windows.broadcast(APP_IPC_CHANNELS.focusTimerStateChanged, state),
+    broadcastTodayStateChanged: () => windows.notifyFocusWidgetTodayChanged(),
     focusTimerCoordinator: createFocusTimerCoordinator(),
     getFocusTimerShortcutStatus: shortcuts.getStatus,
     onChooseBackupForRestore: dataManagement.chooseBackupForRestore,
@@ -154,7 +155,6 @@ async function start(): Promise<void> {
   });
 
   windows.ensureMainWindow();
-  windows.ensureFocusWidgetWindow();
   registerAppUpdater({
     broadcastState: (state) =>
       windows.broadcast(APP_UPDATER_CHANNELS.stateChanged, state),
@@ -175,7 +175,8 @@ async function start(): Promise<void> {
     updater: autoUpdater,
   });
 
-  applySettings(service.read({ type: "today.get" }).settings);
+  service.initialize();
+  applySettings(repository.settings.getSettings());
 }
 
 async function startOrLogFailure(): Promise<void> {
@@ -218,7 +219,8 @@ if (app.requestSingleInstanceLock()) {
   });
   powerMonitor.on("resume", () => {
     if (runtime) {
-      const { settings } = runtime.service.read({ type: "today.get" });
+      runtime.service.initialize();
+      const settings = runtime.repository.settings.getSettings();
       runtime.reminders.schedule(settings);
       void runtime.autoBackup.runIfDue(settings);
     }

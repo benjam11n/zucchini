@@ -20,7 +20,9 @@ import { Card, CardContent } from "@/renderer/shared/components/ui/card";
 import { formatDateKey } from "@/shared/domain/date-format";
 
 export function InsightsPage() {
-  const { dashboard, error, rangeDays } = useInsightsStore();
+  const dashboard = useInsightsStore((store) => store.dashboard);
+  const error = useInsightsStore((store) => store.error);
+  const rangeDays = useInsightsStore((store) => store.rangeDays);
 
   useEffect(() => {
     void loadInsights();

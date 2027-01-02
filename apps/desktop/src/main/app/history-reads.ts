@@ -3,6 +3,7 @@ import {
   buildHistoricalHabitsByDate,
   buildTodayPreviewSummary,
   buildTodayState,
+  buildTodaySummaryPreview,
 } from "@/main/features/today/state-builder";
 import {
   buildWeeklyReview,
@@ -19,6 +20,7 @@ import {
 import type { FocusSession } from "@/shared/domain/focus-session";
 import { toFocusMinutes } from "@/shared/domain/focus-session";
 import { getHabitCategoryProgress, isDailyHabit } from "@/shared/domain/habit";
+import type { HabitWithStatus } from "@/shared/domain/habit";
 import type { HistoryDay, HistorySummaryDay } from "@/shared/domain/history";
 import type {
   InsightsDashboard,
@@ -29,7 +31,6 @@ import type {
   WeeklyReview,
   WeeklyReviewOverview,
 } from "@/shared/domain/weekly-review";
-import type { TodayState } from "@/shared/read-models/today-state";
 
 function getFocusMinutesByDate(
   sessions: readonly FocusSession[]
@@ -48,11 +49,11 @@ function getFocusMinutesByDate(
 }
 
 /** `summaries` are newest first. */
-function buildHistoryDays(
+function buildHistorySummaries(
   repository: SqliteAppRepository,
   summaries: DailySummary[],
-  todayState: TodayState
-) {
+  todayPreview?: { date: string; habits: HabitWithStatus[] }
+): HistorySummaryDay[] {
   const oldestDate = summaries.at(-1)?.date;
   const newestDate = summaries[0]?.date;
   if (!oldestDate || !newestDate) {
@@ -63,32 +64,25 @@ function buildHistoryDays(
     repository.focusSessions.listSessionsInRange(oldestDate, newestDate)
   );
   const habitsByDate = buildHistoricalHabitsByDate(
-    repository.history.getHistoricalHabitPeriodStatusesOverlappingRange(
+    repository.history.getDailyHistoricalHabitPeriodStatusesInRange(
       oldestDate,
       newestDate
     )
   );
 
   return summaries.map((summary) => {
-    const habits =
-      summary.date === todayState.date
-        ? todayState.habits
+    const dailyHabits =
+      todayPreview && summary.date === todayPreview.date
+        ? todayPreview.habits.filter(isDailyHabit)
         : (habitsByDate.get(summary.date) ?? []);
 
     return {
-      categoryProgress: getHabitCategoryProgress(habits.filter(isDailyHabit)),
+      categoryProgress: getHabitCategoryProgress(dailyHabits),
       date: summary.date,
       focusMinutes: focusMinutesByDate.get(summary.date) ?? 0,
-      habits,
       summary,
     };
   });
-}
-
-function buildHistorySummaries(
-  ...args: Parameters<typeof buildHistoryDays>
-): HistorySummaryDay[] {
-  return buildHistoryDays(...args).map(({ habits: _habits, ...day }) => day);
 }
 
 export function getHistoryYears(
@@ -108,17 +102,17 @@ export function getHistorySummary(
   clock: Clock,
   limit?: number
 ): HistorySummaryDay[] {
-  const todayState = buildTodayState(repository, clock);
+  const todayPreview = buildTodaySummaryPreview(repository, clock);
 
   return buildHistorySummaries(
     repository,
     [
-      buildTodayPreviewSummary(todayState, clock.now().toISOString()),
+      todayPreview.summary,
       ...repository.history.getSettledHistory(
         limit === undefined ? undefined : limit - 1
       ),
     ],
-    todayState
+    todayPreview
   );
 }
 
@@ -127,18 +121,20 @@ export function getHistorySummaryInRange(
   clock: Clock,
   { endDate, startDate }: { endDate: string; startDate: string }
 ): HistorySummaryDay[] {
-  const todayState = buildTodayState(repository, clock);
+  const today = clock.todayKey();
+  const includesToday = today >= startDate && today <= endDate;
+  const todayPreview = includesToday
+    ? buildTodaySummaryPreview(repository, clock)
+    : undefined;
   const summaries = repository.history
     .getDailySummariesInRange(startDate, endDate)
-    .filter(({ date }) => date !== todayState.date)
+    .filter(({ date }) => date !== today)
     .toReversed();
-  if (todayState.date >= startDate && todayState.date <= endDate) {
-    summaries.unshift(
-      buildTodayPreviewSummary(todayState, clock.now().toISOString())
-    );
+  if (todayPreview) {
+    summaries.unshift(todayPreview.summary);
   }
 
-  return buildHistorySummaries(repository, summaries, todayState);
+  return buildHistorySummaries(repository, summaries, todayPreview);
 }
 
 export function getHistoryDay(
@@ -146,23 +142,47 @@ export function getHistoryDay(
   clock: Clock,
   date: string
 ): HistoryDay {
-  const todayState = buildTodayState(repository, clock);
-  const isToday = date === todayState.date;
-  const summary = isToday
-    ? buildTodayPreviewSummary(todayState, clock.now().toISOString())
-    : repository.history.getDailySummariesInRange(date, date)[0];
-  const [day] = summary
-    ? buildHistoryDays(repository, [summary], todayState)
-    : [];
-  if (!day) {
+  const isToday = date === clock.todayKey();
+  if (isToday) {
+    const todayState = buildTodayState(repository, clock, {
+      ensureStatusRows: false,
+    });
+    return {
+      categoryProgress: getHabitCategoryProgress(
+        todayState.habits.filter(isDailyHabit)
+      ),
+      date,
+      focusMinutes: todayState.focusMinutes,
+      focusQuotaGoals: todayState.focusQuotaGoals,
+      habits: todayState.habits,
+      summary: buildTodayPreviewSummary(todayState, clock.now().toISOString()),
+    };
+  }
+
+  const [summary] = repository.history.getDailySummariesInRange(date, date);
+  if (!summary) {
     throw new Error(`History day ${date} was not found.`);
   }
 
+  const focusMinutesByDate = getFocusMinutesByDate(
+    repository.focusSessions.listSessionsInRange(date, date)
+  );
+  const habitsByDate = buildHistoricalHabitsByDate(
+    repository.history.getHistoricalHabitPeriodStatusesOverlappingRange(
+      date,
+      date
+    )
+  );
+  const habits = habitsByDate.get(date) ?? [];
+
   return {
-    ...day,
-    focusQuotaGoals: isToday
-      ? todayState.focusQuotaGoals
-      : repository.history.getHistoricalFocusQuotaGoalsWithStatus(date),
+    categoryProgress: getHabitCategoryProgress(habits.filter(isDailyHabit)),
+    date,
+    focusMinutes: focusMinutesByDate.get(date) ?? 0,
+    focusQuotaGoals:
+      repository.history.getHistoricalFocusQuotaGoalsWithStatus(date),
+    habits,
+    summary,
   };
 }
 

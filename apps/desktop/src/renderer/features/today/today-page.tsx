@@ -75,7 +75,7 @@ function CurrentToday({
       ? { onDecrement: () => changeProgress(habit.id, -1) }
       : {}),
   });
-  const { getRowProps, hintKind } = useTodayKeyboard([
+  const { getRowProps } = useTodayKeyboard([
     ...(dayStatus ? [] : sortByCategory(dailyHabits)).map(
       (habit): TodayKeyboardRow => ({
         id: getHabitRowId(habit),
@@ -108,7 +108,7 @@ function CurrentToday({
 
   return (
     <>
-      <TodayKeyboardHint kind={hintKind} />
+      <TodayKeyboardHint />
 
       <HabitChecklist
         categoryStreaks={state.categoryStreaks}
